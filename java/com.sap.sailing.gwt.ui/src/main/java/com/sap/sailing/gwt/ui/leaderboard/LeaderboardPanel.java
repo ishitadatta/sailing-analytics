@@ -2734,22 +2734,21 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
      * {@link #competitorSelectionProvider}.
      */
     private void updateSelection(LeaderboardRowDTO row) {
-        if (bulkSelectionInProgress) {
-            return;
+        if (!bulkSelectionInProgress) {
+            final boolean shallBeSelected = competitorSelectionProvider.isSelected(row.competitor);
+            if (leaderboardAsTableSelectionModelRegistration != null) {
+                // suspend selection events while actively adjusting the leaderboardSelectionModel to match the
+                // competitorSelectionProvider
+                leaderboardAsTableSelectionModelRegistration.removeHandler();
+                leaderboardAsTableSelectionModelRegistration = null;
+            }
+            if (leaderboardSelectionModel.isSelected(row) != shallBeSelected) {
+                leaderboardSelectionModel.setSelected(row, shallBeSelected);
+            }
+            // register the selection change handler again
+            leaderboardAsTableSelectionModelRegistration = leaderboardTable.getSelectionModel()
+                    .addSelectionChangeHandler(selectionChangeHandler);
         }
-        final boolean shallBeSelected = competitorSelectionProvider.isSelected(row.competitor);
-        if (leaderboardAsTableSelectionModelRegistration != null) {
-            // suspend selection events while actively adjusting the leaderboardSelectionModel to match the
-            // competitorSelectionProvider
-            leaderboardAsTableSelectionModelRegistration.removeHandler();
-            leaderboardAsTableSelectionModelRegistration = null;
-        }
-        if (leaderboardSelectionModel.isSelected(row) != shallBeSelected) {
-            leaderboardSelectionModel.setSelected(row, shallBeSelected);
-        }
-        // register the selection change handler again
-        leaderboardAsTableSelectionModelRegistration = leaderboardTable.getSelectionModel()
-                .addSelectionChangeHandler(selectionChangeHandler);
     }
 
     /**
@@ -3210,7 +3209,6 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
             if (showSelectionCheckbox) {
                 if (getLeaderboardTable().getColumn(selectionCheckboxColumnIndex) != selectionCheckboxColumn) {
                     insertColumn(selectionCheckboxColumnIndex, selectionCheckboxColumn);
-                    selectionCheckboxColumn.setSortable(false);
                 } // else, the column is needed and is already in place
             } else {
                 if (getLeaderboardTable().getColumn(selectionCheckboxColumnIndex) == selectionCheckboxColumn) {
@@ -3220,7 +3218,6 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
         } else {
             if (showSelectionCheckbox) {
                 insertColumn(selectionCheckboxColumnIndex, selectionCheckboxColumn);
-                selectionCheckboxColumn.setSortable(false);
             }
         }
         return indexOfNextColumn;
