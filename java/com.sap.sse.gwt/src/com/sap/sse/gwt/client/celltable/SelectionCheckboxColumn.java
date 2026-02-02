@@ -52,6 +52,8 @@ public class SelectionCheckboxColumn<T> extends AbstractSortableColumnWithMinMax
     private final RefreshableMultiSelectionModel<T> selectionModel;
     private final ListDataProvider<T> listDataProvider;
     private final Flushable display;
+    private boolean bulkSelectionInProgress = false;
+    private Boolean valueBoolean = false;
 
     /**
      * @param selectedCheckboxCSSClass
@@ -87,24 +89,26 @@ public class SelectionCheckboxColumn<T> extends AbstractSortableColumnWithMinMax
         this.setSortable(false);
     }
     
+    
     public Header<Boolean> createHeader() {
         final CheckboxCell selectAllCell = new CheckboxCell();
         final Header<Boolean> selectAllHeader = new Header<Boolean>(selectAllCell) {
             @Override
             public Boolean getValue() {
-                return false;
-             }
+                return valueBoolean;
+             }  
         };
         selectAllHeader.setUpdater(value -> {
-            onBeforeBulkSelection(value);
+            bulkSelectionInProgress = true;
             try {
                 for (final T item : listDataProvider.getList()) {
                     if (selectionModel != null) {
                         selectionModel.setSelected(item, value);
                     }
-                    onAfterBulkSelectionItem(item, value);
                 }
             } finally {
+                bulkSelectionInProgress = false;
+                valueBoolean = value;
                 onAfterBulkSelection(value);
             }
         });
@@ -112,26 +116,27 @@ public class SelectionCheckboxColumn<T> extends AbstractSortableColumnWithMinMax
             final int total = listDataProvider.getList().size();
             final int selected = selectionModel.getSelectedSet().size();
             final boolean checked = (total > 0) && (selected == total);
+            valueBoolean = checked;
             selectAllCell.setViewData(/* key */ selectAllHeader.getValue(), checked);
-            notifyLeaderboardForRedraw();
         });
 
         return selectAllHeader;
     }
     
-    protected void onBeforeBulkSelection(boolean value) {
-        // default: no-op
+    public boolean isBulkSelectionInProgress() {
+        return bulkSelectionInProgress;
     }
-    
-    protected void onAfterBulkSelectionItem(T item, boolean value) {
-        // default: no-op
+
+    public void setBulkSelectionInProgress(boolean bulkSelectionInProgress) {
+        this.bulkSelectionInProgress = bulkSelectionInProgress;
     }
-    
+ 
+    /**
+     * Hook called once after all rows have been updated by a header-triggered bulk selection.
+     * <p>
+     * This method is called exactly once per bulk selection operation.
+     */
     protected void onAfterBulkSelection(boolean value) {
-        // default: no-op
-    }
-    
-    protected void notifyLeaderboardForRedraw() {
         // default: no-op
     }
     
