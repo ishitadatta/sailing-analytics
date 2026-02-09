@@ -16,7 +16,6 @@ import com.google.gwt.view.client.DefaultSelectionEventManager.SelectAction;
 import com.google.gwt.view.client.ListDataProvider;
 import com.sap.sse.common.InvertibleComparator;
 import com.sap.sse.common.SortingOrder;
-import com.sap.sse.common.impl.InvertibleComparatorAdapter;
 import com.sap.sse.gwt.client.controls.BetterCheckboxCell;
 
 /**
@@ -222,12 +221,7 @@ public class SelectionCheckboxColumn<T> extends AbstractSortableColumnWithMinMax
 
     @Override
     public InvertibleComparator<T> getComparator() {
-        return new InvertibleComparatorAdapter<T>() {
-            @Override
-            public int compare(T a, T b) {
-                return getValue(a) ? getValue(b) ? 0 : 1 : getValue(b) ? -1 : 0;
-            }
-        };
+        return null;
     }
 
     /**

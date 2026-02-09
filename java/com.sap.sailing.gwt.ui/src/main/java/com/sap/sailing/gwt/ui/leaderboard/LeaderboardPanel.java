@@ -3226,7 +3226,6 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
             if (showSelectionCheckbox) {
                 if (getLeaderboardTable().getColumn(selectionCheckboxColumnIndex) != selectionCheckboxColumn) {
                     insertColumn(selectionCheckboxColumnIndex, selectionCheckboxColumn);
-                    selectionCheckboxColumn.setSortable(false);
                 } // else, the column is needed and is already in place
             } else {
                 if (getLeaderboardTable().getColumn(selectionCheckboxColumnIndex) == selectionCheckboxColumn) {
