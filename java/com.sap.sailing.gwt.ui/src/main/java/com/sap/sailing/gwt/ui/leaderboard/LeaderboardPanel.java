@@ -29,6 +29,7 @@ import com.google.gwt.dom.client.Style.FontWeight;
 import com.google.gwt.dom.client.Style.Unit;
 import com.google.gwt.event.dom.client.ClickEvent;
 import com.google.gwt.event.dom.client.ClickHandler;
+import com.google.gwt.event.shared.HandlerRegistration;
 import com.google.gwt.i18n.client.NumberFormat;
 import com.google.gwt.resources.client.ImageResource;
 import com.google.gwt.safecss.shared.SafeStyles;
@@ -39,7 +40,6 @@ import com.google.gwt.safehtml.shared.SafeHtmlBuilder;
 import com.google.gwt.safehtml.shared.SafeHtmlUtils;
 import com.google.gwt.text.shared.AbstractSafeHtmlRenderer;
 import com.google.gwt.user.cellview.client.Column;
-import com.google.gwt.user.cellview.client.Header;
 import com.google.gwt.user.cellview.client.SafeHtmlHeader;
 import com.google.gwt.user.client.rpc.AsyncCallback;
 import com.google.gwt.user.client.ui.AbstractImagePrototype;
@@ -225,10 +225,6 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
      * {@link SailingServiceAsync#getLeaderboardByName(String, java.util.Date, String[], boolean, String, com.google.gwt.user.client.rpc.AsyncCallback)
      * obtain the leaderboard contents} from the server. It may change in case the leaderboard is renamed.
      */
-    
-    private boolean syncingFromProvider = false;
-    
-    private boolean pendingSelectionSync = false;
 
     protected LS currentSettings;
 
@@ -245,7 +241,7 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
     protected LeaderboardDTO leaderboard;
 
     private final TotalRankColumn totalRankColumn;
-   
+    
     protected Iterable<DetailType> availableDetailTypes;
 
     private final SelectionCheckboxColumn<LeaderboardRowDTO> selectionCheckboxColumn;
@@ -334,6 +330,14 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
      * {@link #leaderboardTable}.
      */
     private final Handler selectionChangeHandler;
+
+    /**
+     * While the {@link #selectionChangeHandler} is registered as a selection change handler on the
+     * {@link #leaderboardTable}'s selection model, this field holds the registration which can be used to remove the
+     * registration again. We'll use this to temporarily suspend selection events when actively modifying / adjusting
+     * the table selection to match the {@link #competitorSelectionProvider}.
+     */
+    private HandlerRegistration leaderboardAsTableSelectionModelRegistration;
 
     private final FlowPanel contentPanel = new FlowPanel();
     protected final PaywallResolver paywallResolver;
@@ -520,35 +524,28 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
         leaderboardTable.ensureDebugId("LeaderboardCellTable");
         selectionCheckboxColumn = new LeaderboardSelectionCheckboxColumn(competitorSelectionProvider);
         leaderboardTable.setWidth("100%");
-        leaderboardSelectionModel = selectionCheckboxColumn.getSelectionModel();
+        leaderboardSelectionModel = new MultiSelectionModel<LeaderboardRowDTO>();
         // remember handler registration so we can temporarily remove it and re-add it to suspend selection events while
         // we're actively changing it
         selectionChangeHandler = new Handler() {
+            @Override
             public void onSelectionChange(SelectionChangeEvent event) {
-                if (selectionCheckboxColumn.isBulkSelectionInProgress()) {
-                    return;
-                }
-                if (syncingFromProvider) {
-                    pendingSelectionSync = true;
-                    return;
-                }
                 List<CompetitorDTO> selection = new ArrayList<>();
-                selectedCompetitorIds.clear();
                 for (LeaderboardRowDTO row : getSelectedRows()) {
-                    if (row != null && row.competitor != null) {
-                        selection.add(row.competitor);
-                        selectedCompetitorIds.add(row.competitor.getIdAsString());
-                    }
+                    selection.add(row.competitor);
                 }
-                competitorSelectionProvider.setSelection(selection, LeaderboardPanel.this);
+                LeaderboardPanel.this.competitorSelectionProvider.setSelection(selection,
+                        /* listenersNotToNotify */LeaderboardPanel.this);
                 if (blurInOnSelectionChanged > 0) {
                     blurInOnSelectionChanged--;
                     blurFocusedElementAfterSelectionChange();
                 }
             }
         };
-        leaderboardSelectionModel.addSelectionChangeHandler(selectionChangeHandler);
+        leaderboardAsTableSelectionModelRegistration = leaderboardSelectionModel
+                .addSelectionChangeHandler(selectionChangeHandler);
         leaderboardTable.setSelectionModel(leaderboardSelectionModel, selectionCheckboxColumn.getSelectionManager());
+
         SimplePanel mainPanel = new SimplePanel();
         leaderboardTable.getElement().getStyle().setMarginTop(10, Unit.PX);
         contentPanel.setStyleName(STYLE_LEADERBOARD_CONTENT);
@@ -2118,7 +2115,8 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
     }
 
     private class LeaderboardSelectionCheckboxColumn
-            extends SelectionCheckboxColumn<LeaderboardRowDTO>{
+            extends com.sap.sse.gwt.client.celltable.SelectionCheckboxColumn<LeaderboardRowDTO>
+            implements CompetitorSelectionChangeListener {
         protected LeaderboardSelectionCheckboxColumn(final CompetitorSelectionProvider competitorSelectionProvider) {
             super(style.getTableresources().cellTableStyle().cellTableCheckboxSelected(),
                     style.getTableresources().cellTableStyle().cellTableCheckboxDeselected(),
@@ -2134,29 +2132,47 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
                             return t.competitor.getIdAsString().hashCode();
                         }
                     }, getData(), leaderboardTable);
+            competitorSelectionProvider.addCompetitorSelectionChangeListener(this);
         }
 
+        @Override
+        public Boolean getValue(LeaderboardRowDTO row) {
+            return competitorSelectionProvider.isSelected(row.competitor);
+        }
 
         @Override
-        protected void onAfterBulkSelection(boolean value) {
-            // Update provider once and avoid notifying this panel again.
-            List<CompetitorDTO> selection = new ArrayList<>();
-            if (value) {
-                for (LeaderboardRowDTO row : getListDataProvider().getList()) {
-                    if (row != null && row.competitor != null) {
-                        selection.add(row.competitor);
-                    }
-                }
-            }
-            competitorSelectionProvider.setSelection(selection, /* listenersNotToNotify */ LeaderboardPanel.this);
-            selectedCompetitorIds.clear();
-            for (CompetitorDTO c : selection) {
-                selectedCompetitorIds.add(c.getIdAsString());
+        public void competitorsListChanged(Iterable<CompetitorDTO> competitors) {
+        }
+
+        @Override
+        public void filterChanged(FilterSet<CompetitorDTO, ? extends Filter<CompetitorDTO>> oldFilterSet,
+                FilterSet<CompetitorDTO, ? extends Filter<CompetitorDTO>> newFilterSet) {
+        }
+
+        @Override
+        public void filteredCompetitorsListChanged(Iterable<CompetitorDTO> filteredCompetitors) {
+        }
+
+        /**
+         * Ensure that the checkbox is redrawn when the competitor selection changes
+         */
+        @Override
+        public void addedToSelection(CompetitorDTO competitor) {
+            final LeaderboardRowDTO row = getRow(competitor.getIdAsString());
+            if (row != null) {
+                getSelectionModel().setSelected(row, true);
             }
         }
+
+        /**
+         * Ensure that the checkbox is redrawn when the competitor selection changes
+         */
         @Override
-        public Header<?> getHeader() {
-            return createHeader();
+        public void removedFromSelection(CompetitorDTO competitor) {
+            final LeaderboardRowDTO row = getRow(competitor.getIdAsString());
+            if (row != null) {
+                getSelectionModel().setSelected(row, false);
+            }
         }
 
         @Override
@@ -2585,48 +2601,10 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
         return !selectedOverallDetailColumns.isEmpty();
     }
 
-    private int selectionSyncSuppressionDepth = 0;
-
-    private void beginSelectionSyncSuppression() {
-        selectionSyncSuppressionDepth++;
-        syncingFromProvider = true;
-    }
-
-    private void endSelectionSyncSuppressionFinally() {
-        Scheduler.get().scheduleFinally(() -> {
-            selectionSyncSuppressionDepth--;
-            if (selectionSyncSuppressionDepth <= 0) {
-                selectionSyncSuppressionDepth = 0;
-                syncingFromProvider = false;
-                if (pendingSelectionSync) {
-                    pendingSelectionSync = false;
-                    syncSelectionToProviderFromModel();
-                }
-            }
-        });
-    }
-    
-    /*
-     * * Rebuilds selectedCompetitorIds from the current selection model and pushes it to the provider.
-     * * Called when we intentionally suppressed selection-change events during a refresh but want to keep user input.
-     */
-    private void syncSelectionToProviderFromModel() {
-        List<CompetitorDTO> selection = new ArrayList<>();
-        selectedCompetitorIds.clear();
-        for (LeaderboardRowDTO row : getSelectedRows()) {
-            if (row != null && row.competitor != null) {
-                selection.add(row.competitor);
-                selectedCompetitorIds.add(row.competitor.getIdAsString());
-            }
-        }
-        competitorSelectionProvider.setSelection(selection, LeaderboardPanel.this);
-    }
-            
     /**
      * Assigns <code>leaderboard</code> to {@link #leaderboard} and updates the UI accordingly. Also updates the min/max
      * values on the columns.
      */
-    private final Set<String> selectedCompetitorIds = new HashSet<>();
     public void updateLeaderboard(LeaderboardDTO leaderboard) {
         if (leaderboard != null) {
             Collection<RaceColumn<?>> columnsToCollapseAndExpandAgain = getExpandedRaceColumnsWhoseDisplayedLegCountChanged(
@@ -2647,38 +2625,33 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
                 columnToCollapseAndExpandAgain.changeExpansionState(/* expand */ true);
             }
             adjustDelayToLive();
-            final Map<String, LeaderboardRowDTO> rowsToDisplay = getRowsToDisplayById();
+            final Map<CompetitorDTO, LeaderboardRowDTO> rowsToDisplay = getRowsToDisplay();
             Set<LeaderboardRowDTO> rowsToAdd = new HashSet<>(rowsToDisplay.values());
-            Map<Integer, LeaderboardRowDTO> rowsToUpdate = new HashMap<>();          
-            beginSelectionSyncSuppression();
-            try {
-                synchronized (getData().getList()) {
-                    int index = 0;
-                    for (Iterator<LeaderboardRowDTO> i = getData().getList().iterator(); i.hasNext();) {
-                        LeaderboardRowDTO oldRow = i.next();
-                        String id = oldRow.competitor.getIdAsString();
-                        LeaderboardRowDTO newRow = rowsToDisplay.get(id);
-                        if (newRow != null) {
-                            rowsToUpdate.put(index++, newRow);
-                            rowsToAdd.remove(newRow);
-                        } else {
-                            //clear selection for removed row
-                            leaderboardSelectionModel.setSelected(oldRow, false);
-                            i.remove();
-                        }
-                    }
-                    for (Entry<Integer, LeaderboardRowDTO> updateEntry : rowsToUpdate.entrySet()) {
-                        LeaderboardRowDTO oldElement = getData().getList().set(updateEntry.getKey(), updateEntry.getValue());
-                        leaderboardSelectionModel.setSelected(oldElement, false);
-                        updateSelection(updateEntry.getValue());
-                    }
-                    for (LeaderboardRowDTO rowToAdd : rowsToAdd) {
-                        getData().getList().add(rowToAdd);
-                        updateSelection(rowToAdd);
+            Map<Integer, LeaderboardRowDTO> rowsToUpdate = new HashMap<>();
+            synchronized (getData().getList()) {
+                int index = 0;
+                for (Iterator<LeaderboardRowDTO> i = getData().getList().iterator(); i.hasNext();) {
+                    LeaderboardRowDTO oldRow = i.next();
+                    LeaderboardRowDTO newRow = rowsToDisplay.get(oldRow.competitor);
+                    if (newRow != null) {
+                        rowsToUpdate.put(index++, newRow); // update row in place, preserving its selection state
+                        rowsToAdd.remove(newRow); // no need to add this row when it was updated in-place
+                    } else {
+                        i.remove(); // old row's competitor not found in new rows' competitors; remove old row from
+                                    // table
                     }
                 }
-            } finally {
-                endSelectionSyncSuppressionFinally();
+                for (Entry<Integer, LeaderboardRowDTO> updateEntry : rowsToUpdate.entrySet()) {
+                    LeaderboardRowDTO oldElement = getData().getList().set(updateEntry.getKey(),
+                            updateEntry.getValue());
+                    leaderboardSelectionModel.setSelected(oldElement, false); // make sure the old element is no longer
+                                                                              // part of the selection
+                    updateSelection(updateEntry.getValue());
+                }
+                for (LeaderboardRowDTO rowToAdd : rowsToAdd) {
+                    getData().getList().add(rowToAdd);
+                    updateSelection(rowToAdd);
+                }
             }
             RaceColumn<?> lastRaceColumn = null;
             for (int i = getLeaderboardTable().getColumnCount() - 1; i >= 0; i--) {
@@ -2732,16 +2705,21 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
      * {@link #competitorSelectionProvider}.
      */
     private void updateSelection(LeaderboardRowDTO row) {
-        if (selectionCheckboxColumn.isBulkSelectionInProgress() || row == null || row.competitor == null) {
-            return;
+        final boolean shallBeSelected = competitorSelectionProvider.isSelected(row.competitor);
+        if (leaderboardAsTableSelectionModelRegistration != null) {
+            // suspend selection events while actively adjusting the leaderboardSelectionModel to match the
+            // competitorSelectionProvider
+            leaderboardAsTableSelectionModelRegistration.removeHandler();
+            leaderboardAsTableSelectionModelRegistration = null;
         }
-        boolean shallBeSelected = selectedCompetitorIds.contains(row.competitor.getIdAsString());
         if (leaderboardSelectionModel.isSelected(row) != shallBeSelected) {
-            // The caller (refresh loop, provider callback, etc.) should suppress once around a batch.
             leaderboardSelectionModel.setSelected(row, shallBeSelected);
         }
+        // register the selection change handler again
+        leaderboardAsTableSelectionModelRegistration = leaderboardTable.getSelectionModel()
+                .addSelectionChangeHandler(selectionChangeHandler);
     }
-    
+
     /**
      * The race columns hold a now outdated copy of a {@link RaceColumnDTO} which needs to be updated from the
      * {@link LeaderboardDTO} just received
@@ -2759,18 +2737,7 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
      * Updates the competitors in the competitorSelectionProvider with the competitors received from the {@link LeaderboardDTO}
      */
     protected void updateCompetitors(LeaderboardDTO leaderboard) {
-        Set<String> selectedIds = new HashSet<>(selectedCompetitorIds);
-        competitorSelectionProvider.setCompetitors(leaderboard.competitors, this);
-        if (!selectedIds.isEmpty()) {
-            List<CompetitorDTO> restored = new ArrayList<>();
-            for (CompetitorDTO c : leaderboard.competitors) {
-                if (c != null && selectedIds.contains(c.getIdAsString())) {
-                    restored.add(c);
-                }
-            }
-            // Update provider once; do NOT notify this panel to avoid loops
-            competitorSelectionProvider.setSelection(restored, this);
-        }
+        competitorSelectionProvider.setCompetitors(leaderboard.competitors, /* listenersNotToNotify */this);
     }
     
     /** updates the selected competitors in the competitorSelectionProvider */
@@ -2835,21 +2802,6 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
      */
     @Override
     public abstract Map<CompetitorDTO, LeaderboardRowDTO> getRowsToDisplay();
-    
-    private Map<String, LeaderboardRowDTO> getRowsToDisplayById() {
-        Map<CompetitorDTO, LeaderboardRowDTO> raw = getRowsToDisplay();
-        Map<String, LeaderboardRowDTO> byId = new HashMap<>();
-        for (Map.Entry<CompetitorDTO, LeaderboardRowDTO> e : raw.entrySet()) {
-            CompetitorDTO c = e.getKey();
-            LeaderboardRowDTO row = e.getValue();
-            if (c != null) {
-                byId.put(c.getIdAsString(), row);
-            } else if (row != null && row.competitor != null) {
-                byId.put(row.competitor.getIdAsString(), row);
-            }
-        }
-        return byId;
-    }
 
     /**
      * The {@link LeaderboardDTO} holds {@link LeaderboardDTO#getRaceList() races} as {@link RaceColumnDTO} objects.
@@ -3235,7 +3187,6 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
         } else {
             if (showSelectionCheckbox) {
                 insertColumn(selectionCheckboxColumnIndex, selectionCheckboxColumn);
-                selectionCheckboxColumn.setSortable(false);
             }
         }
         return indexOfNextColumn;
@@ -3440,32 +3391,17 @@ public abstract class LeaderboardPanel<LS extends LeaderboardSettings> extends A
 
     @Override
     public void addedToSelection(CompetitorDTO competitor) {
-        if (selectionCheckboxColumn.isBulkSelectionInProgress()) return;
-        selectedCompetitorIds.add(competitor.getIdAsString());
         LeaderboardRowDTO row = getRow(competitor.getIdAsString());
         if (row != null) {
-            beginSelectionSyncSuppression();
-            try {
-                leaderboardSelectionModel.setSelected(row, true);
-            } finally {
-                endSelectionSyncSuppressionFinally();
-
-            }
+            leaderboardSelectionModel.setSelected(row, true);
         }
     }
 
     @Override
     public void removedFromSelection(CompetitorDTO competitor) {
-        if (selectionCheckboxColumn.isBulkSelectionInProgress()) return;
-        selectedCompetitorIds.remove(competitor.getIdAsString());
         LeaderboardRowDTO row = getRow(competitor.getIdAsString());
         if (row != null) {
-            beginSelectionSyncSuppression();
-            try {
-                leaderboardSelectionModel.setSelected(row, false);
-            } finally {
-                endSelectionSyncSuppressionFinally();
-            }
+            leaderboardSelectionModel.setSelected(row, false);
         }
     }
 
