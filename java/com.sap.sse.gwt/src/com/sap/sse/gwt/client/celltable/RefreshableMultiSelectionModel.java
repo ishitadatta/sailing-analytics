@@ -89,25 +89,7 @@ public class RefreshableMultiSelectionModel<T> extends MultiSelectionModel<T>
      */
     @Override
     public void setSelected(T item, boolean selected) {
-        if (comp == null || dontCheckSelectionState || item == null || getSelectedSet().isEmpty()) {
-            super.setSelected(item, selected);
-        } else {
-            T wasSelectedBefore = null;
-            Set<T> selectedSet = getSelectedSet();
-            for (T it : selectedSet) {
-                if (comp.representSameEntity(it, item)) {
-                    wasSelectedBefore = it;
-                    break;
-                }
-            }
-            if (wasSelectedBefore != null) {
-                super.setSelected(wasSelectedBefore, false);
-                isSelected(item); // triggers the deleting of the wasSelectedBefrore element in super class
-                super.setSelected(item, selected);
-            } else {
-                super.setSelected(item, selected);
-            }
-        }
+        super.setSelected(item, selected);
     }
 
     /**

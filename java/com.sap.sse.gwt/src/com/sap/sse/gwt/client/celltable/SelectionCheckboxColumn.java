@@ -51,8 +51,6 @@ public class SelectionCheckboxColumn<T> extends AbstractSortableColumnWithMinMax
     private final RefreshableMultiSelectionModel<T> selectionModel;
     private final ListDataProvider<T> listDataProvider;
     private final Flushable display;
-    private boolean bulkSelectionInProgress = false;
-    private Boolean valueBoolean = false;
 
     /**
      * @param selectedCheckboxCSSClass
@@ -88,55 +86,30 @@ public class SelectionCheckboxColumn<T> extends AbstractSortableColumnWithMinMax
         this.setSortable(false);
     }
     
-    
     public Header<Boolean> createHeader() {
+        display.flush();
         final CheckboxCell selectAllCell = new CheckboxCell();
         final Header<Boolean> selectAllHeader = new Header<Boolean>(selectAllCell) {
             @Override
             public Boolean getValue() {
-                return valueBoolean;
-             }  
+                return false;
+             }
         };
         selectAllHeader.setUpdater(value -> {
-            bulkSelectionInProgress = true;
-            try {
-                for (final T item : listDataProvider.getList()) {
-                    if (selectionModel != null) {
-                        selectionModel.setSelected(item, value);
-                    }
+            for (final T item : listDataProvider.getList()) {
+                if (selectionModel != null) {
+                    selectionModel.setSelected(item, value);
                 }
-            } finally {
-                bulkSelectionInProgress = false;
-                valueBoolean = value;
-                onAfterBulkSelection(value);
-            }
-        });
+            }}
+        );
         selectionModel.addSelectionChangeHandler(e -> {
             final int total = listDataProvider.getList().size();
             final int selected = selectionModel.getSelectedSet().size();
             final boolean checked = (total > 0) && (selected == total);
-            valueBoolean = checked;
             selectAllCell.setViewData(/* key */ selectAllHeader.getValue(), checked);
         });
 
         return selectAllHeader;
-    }
-    
-    public boolean isBulkSelectionInProgress() {
-        return bulkSelectionInProgress;
-    }
-
-    public void setBulkSelectionInProgress(boolean bulkSelectionInProgress) {
-        this.bulkSelectionInProgress = bulkSelectionInProgress;
-    }
- 
-    /**
-     * Hook called once after all rows have been updated by a header-triggered bulk selection.
-     * <p>
-     * This method is called exactly once per bulk selection operation.
-     */
-    protected void onAfterBulkSelection(boolean value) {
-        // default: no-op
     }
     
     /**
@@ -163,20 +136,10 @@ public class SelectionCheckboxColumn<T> extends AbstractSortableColumnWithMinMax
      * necessary calls to {@link Flushable#flush()} after selection changes.
      */
     private RefreshableMultiSelectionModel<T> createSelectionModel(final EntityIdentityComparator<T> entityIdentityComparator) {
-        return new RefreshableMultiSelectionModel<T>(entityIdentityComparator, listDataProvider) {
+        return new RefreshableMultiSelectionModel<T>(entityIdentityComparator, listDataProvider) {          
             @Override
-            public void clear() {
-                super.clear();
-                display.flush();
-            }
-
-            @Override
-            public void setSelected(T item, boolean selected) {
-                boolean wasSelected = isSelected(item);
-                super.setSelected(item, selected);
-                if (wasSelected != selected) {
-                    display.flush();
-                }
+            public void refreshSelectionModel(Iterable<T> newObjects) {
+                // NO-OP for leaderboard (we keep selection by key)
             }
         };
     }
